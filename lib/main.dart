@@ -11,10 +11,16 @@ import 'features/reports/providers/reports_provider.dart';
 import 'core/license/license_service.dart';
 import 'core/l10n/app_localizations.dart';
 import 'core/l10n/locale_controller.dart';
+import 'core/supabase/supabase_bootstrap.dart';
 import 'package:flutter/services.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Soft-init: no-ops if SUPABASE_URL/SUPABASE_ANON_KEY aren't provided via
+  // --dart-define, and never throws — the app must keep working fully
+  // offline regardless of Supabase's presence or reachability. See
+  // core/supabase/supabase_bootstrap.dart for details.
+  await SupabaseBootstrap.init();
   await loadSavedLocale(); // open in saved language (default English)
   runApp(const BillEasyApp());
 }
