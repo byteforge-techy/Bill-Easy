@@ -1,6 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/database/db_helper.dart';
+import '../../../core/repositories/billing_repository.dart';
 import '../../../core/upi/upi_qr.dart';
 import '../../../core/l10n/app_localizations.dart';
 
@@ -38,94 +38,47 @@ class _PaymentScreenState extends State<PaymentScreen> {
   double get _change => _amountPaid - _totalAmount;
   double get _due => _totalAmount - _amountPaid;
 
-  Future<String> _nextBillNumber(db) async {
-    final result = await db.rawQuery(
-        "SELECT COUNT(*) as count FROM bills");
-    final count = (result.first['count'] as int) + 1;
-    return 'INV-${count.toString().padLeft(4, '0')}';
-  }
-
   Future<void> _confirmPayment() async {
     setState(() => _saving = true);
 
     try {
-      final db = await DbHelper.instance.db;
-      final billNumber = await _nextBillNumber(db);
       final items = _bill['items'] as List;
       final customer = _bill['customer'] as Map<String, dynamic>?;
 
-      final status = _amountPaid >= _totalAmount
-          ? 'paid'
-          : _amountPaid > 0
-          ? 'partial'
-          : 'unpaid';
-
-      // Save bill
-      final billId = await db.insert('bills', {
-        'bill_number': billNumber,
-        'customer_id': customer?['id'],
-        'customer_name': customer?['name'] ?? 'Walk-in',
-        'subtotal': _bill['subtotal'],
-        'total_gst': _bill['total_gst'],
-        'discount': _bill['discount'],
-        'total_amount': _totalAmount,
-        'payment_mode': _paymentMode,
-        'amount_paid': _amountPaid,
-        'amount_due': _due > 0 ? _due : 0,
-        'status': status,
-        'created_at': DateTime.now().toIso8601String(),
-      });
-
-      // Save bill items + deduct stock
-      for (final item in items) {
-        await db.insert('bill_items', {
-          'bill_id': billId,
-          'product_id': item['product_id'],
-          'product_name': item['name'],
-          'quantity': item['qty'],
-          'unit': item['unit'],
-          'selling_price': item['selling_price'],
-          'gst_rate': item['gst_rate'],
-          'gst_amount': item['gst_amount'],
-          'total': item['total'],
-        });
-
-        // Deduct stock
-        await db.rawUpdate(
-          "UPDATE products SET stock = stock - ? WHERE id = ?",
-          [item['qty'], item['product_id']],
-        );
-      }
-
-      // Update udhaar if partial/unpaid
-      if (customer != null && _due > 0) {
-        await db.rawUpdate(
-          "UPDATE customers SET total_due = total_due + ? WHERE id = ?",
-          [_due, customer['id']],
-        );
-
-        // Record in payments table
-        await db.insert('payments', {
-          'customer_id': customer['id'],
-          'bill_id': billId,
-          'amount': _due,
-          'type': 'credit',
-          'notes': 'Bill $billNumber',
-          'created_at': DateTime.now().toIso8601String(),
-        });
-      }
+      final result = await BillingRepository.instance.createBill(
+        items: items
+            .map((item) => BillItemInput(
+                  productId: item['product_id'],
+                  name: item['name'],
+                  qty: (item['qty'] as num).toDouble(),
+                  unit: item['unit'],
+                  sellingPrice: (item['selling_price'] as num).toDouble(),
+                  gstRate: (item['gst_rate'] as num).toDouble(),
+                  gstAmount: (item['gst_amount'] as num).toDouble(),
+                  total: (item['total'] as num).toDouble(),
+                ))
+            .toList(),
+        subtotal: (_bill['subtotal'] as num).toDouble(),
+        totalGst: (_bill['total_gst'] as num).toDouble(),
+        discount: (_bill['discount'] as num).toDouble(),
+        totalAmount: _totalAmount,
+        paymentMode: _paymentMode,
+        amountPaid: _amountPaid,
+        customerId: customer?['id'],
+        customerName: customer?['name'],
+      );
 
       if (!mounted) return;
 
       // Go to success screen
       context.go('/billing/success', extra: {
-        'bill_number': billNumber,
+        'bill_number': result.billNumber,
         'customer_name': customer?['name'] ?? 'Walk-in',
         'total_amount': _totalAmount,
         'amount_paid': _amountPaid,
-        'amount_due': _due > 0 ? _due : 0,
+        'amount_due': result.amountDue,
         'payment_mode': _paymentMode,
-        'status': status,
+        'status': result.status,
         'customer_mobile': customer?['mobile'],
         'items': items,
         'subtotal': _bill['subtotal'],

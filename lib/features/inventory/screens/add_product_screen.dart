@@ -1,6 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/database/db_helper.dart';
+import '../../../core/repositories/inventory_repository.dart';
 import '../../../core/scanner/barcode_scanner_screen.dart';
 import '../../../core/l10n/app_localizations.dart';
 
@@ -66,29 +66,20 @@ class _AddProductScreenState extends State<AddProductScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
 
-    final db = await DbHelper.instance.db;
-    final data = {
-      'name': _nameCtrl.text.trim(),
-      'hsn_code': _hsnCtrl.text.trim(),
-      'category': _category,
-      'unit': _unit,
-      'selling_price': double.tryParse(_sellingCtrl.text) ?? 0,
-      'purchase_price': double.tryParse(_purchaseCtrl.text),
-      'mrp': double.tryParse(_mrpCtrl.text),
-      'gst_rate': _gstRate,
-      'stock': int.tryParse(_stockCtrl.text) ?? 0,
-      'low_stock_alert': int.tryParse(_alertCtrl.text) ?? 5,
-      'barcode': _barcodeCtrl.text.trim(),
-      'is_active': 1,
-      'created_at': DateTime.now().toIso8601String(),
-    };
-
-    if (_isEdit) {
-      await db.update('products', data,
-          where: 'id = ?', whereArgs: [(widget.product as Map)['id']]);
-    } else {
-      await db.insert('products', data);
-    }
+    await InventoryRepository.instance.saveProduct(
+      id: _isEdit ? (widget.product as Map)['id'] : null,
+      name: _nameCtrl.text.trim(),
+      hsnCode: _hsnCtrl.text.trim(),
+      category: _category,
+      unit: _unit,
+      sellingPrice: double.tryParse(_sellingCtrl.text) ?? 0,
+      purchasePrice: double.tryParse(_purchaseCtrl.text),
+      mrp: double.tryParse(_mrpCtrl.text),
+      gstRate: _gstRate,
+      stock: int.tryParse(_stockCtrl.text) ?? 0,
+      lowStockAlert: int.tryParse(_alertCtrl.text) ?? 5,
+      barcode: _barcodeCtrl.text.trim(),
+    );
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -122,9 +113,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
     );
     if (confirm != true) return;
 
-    final db = await DbHelper.instance.db;
-    await db.update('products', {'is_active': 0},
-        where: 'id = ?', whereArgs: [(widget.product as Map)['id']]);
+    await InventoryRepository.instance
+        .deactivateProduct((widget.product as Map)['id']);
 
     if (!mounted) return;
     context.pop();

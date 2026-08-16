@@ -16,9 +16,30 @@ class DbHelper {
     final dbPath = await getDatabasesPath();
     return openDatabase(
       join(dbPath, 'billeasy.db'),
-      version: 1,
+      version: 2,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _createCountersTable(db);
+      // Seed bill_seq from existing data so numbering continues correctly
+      // for shops upgrading from v1 instead of restarting at INV-0001.
+      final existing = await db.rawQuery('SELECT COUNT(*) as c FROM bills');
+      final seed = (existing.first['c'] as int?) ?? 0;
+      await db.insert('app_counters', {'key': 'bill_seq', 'value': seed});
+    }
+  }
+
+  Future<void> _createCountersTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_counters (
+        key TEXT PRIMARY KEY,
+        value INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -127,5 +148,11 @@ class DbHelper {
         created_at TEXT
       )
     ''');
+
+    // Atomic sequence counters (e.g. 'bill_seq') so bill numbering doesn't
+    // rely on COUNT(*), which reuses numbers after a delete and will collide
+    // across devices once multi-device sync exists.
+    await _createCountersTable(db);
+    await db.insert('app_counters', {'key': 'bill_seq', 'value': 0});
   }
 }
