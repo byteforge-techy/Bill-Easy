@@ -84,11 +84,8 @@ begin
   end loop;
 end $$;
 
--- bill_items and product_units/product_batches with only a parent id
--- (bill_id / product_id, no direct shop_id in every join path) still work
--- above since we added shop_id directly to those tables in 0001 for this
--- reason — avoids needing a join-based policy, which is slower and harder
--- to reason about at scale.
+-- All per-shop tables (including bill_items) carry shop_id directly,
+-- avoiding a slower join-based policy for any of them.
 
 -- license_activations: staff of the shop can read (for their own records);
 -- only the org owner can insert/update (issuing/recording an activation).

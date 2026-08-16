@@ -151,6 +151,7 @@ create index idx_bills_customer on bills(customer_id);
 create table bill_items (
   id uuid primary key default gen_random_uuid(),
   bill_id uuid not null references bills(id) on delete cascade,
+  shop_id uuid references shops(id) on delete cascade,
   product_id uuid references products(id),
   product_unit_id uuid references product_units(id),
   batch_id uuid references product_batches(id),
@@ -165,6 +166,7 @@ create table bill_items (
 );
 
 create index idx_bill_items_bill on bill_items(bill_id);
+create index idx_bill_items_shop on bill_items(shop_id);
 
 create table payments (
   id uuid primary key default gen_random_uuid(),
