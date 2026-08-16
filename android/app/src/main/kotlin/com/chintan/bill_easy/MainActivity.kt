@@ -1,0 +1,5 @@
+package com.chintan.bill_easy
+
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity : FlutterActivity()

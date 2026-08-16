@@ -1,0 +1,81 @@
+name: bill_easy
+description: GST Billing & Inventory for Indian shops
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_localizations:
+    sdk: flutter
+  # State management
+  provider: ^6.1.2
+
+  # Local database (offline-first)
+  sqflite: ^2.3.3
+  path: ^1.9.0
+
+  # Shared preferences
+  shared_preferences: ^2.3.2
+
+  qr_flutter: ^4.1.0
+
+  cryptography: ^2.7.0
+  # Navigation
+  go_router: ^14.6.2
+
+  # Barcode scanner
+  mobile_scanner: ^6.0.2
+
+  # PDF generation
+  pdf: ^3.11.0
+  printing: ^5.13.2
+
+  # File sharing
+  share_plus: ^10.1.4
+  path_provider: ^2.1.5
+  file_picker: ^8.1.2
+
+  # WhatsApp & URL launch
+  url_launcher: ^6.3.1
+
+  # Image picker
+  image_picker: ^1.1.2
+
+  # Excel export
+  excel: ^4.0.6
+
+  # Date formatting
+  intl: ^0.20.1
+
+  # HTTP
+  http: ^1.2.2
+  # Thermal printing (58mm Bluetooth ESC/POS)
+  print_bluetooth_thermal: ^1.1.0
+  esc_pos_utils_plus: ^2.0.4
+  # Icons
+  cupertino_icons: ^1.0.8
+  flutter_launcher_icons: ^0.14.4
+  permission_handler: ^12.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/fonts/
+flutter_launcher_icons:
+        android: true
+        ios: false
+        image_path: "assets/images/app_icon.png"
+        min_sdk_android: 21
+        adaptive_icon_background: "#185FA5"
+        adaptive_icon_foreground: "assets/images/app_icon.png"
