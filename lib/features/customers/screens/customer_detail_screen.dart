@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/database/db_helper.dart';
+import '../../../core/repositories/customer_repository.dart';
 import '../../../core/l10n/app_localizations.dart';
 import './customer_statement.dart';
 
@@ -82,52 +83,15 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final amt = double.tryParse(amtCtrl.text);
     if (amt == null || amt <= 0) return;
 
-    final db = await DbHelper.instance.db;
-
-    // Record payment ('Cash received' kept as a stable internal value;
-    // it is shown translated in the ledger via cust_cash_received)
-    await db.insert('payments', {
-      'customer_id': widget.customerId,
-      'amount': amt,
-      'type': 'payment',
-      'notes': 'Cash received',
-      'created_at': DateTime.now().toIso8601String(),
-    });
-
-    // Allocate this payment across the customer's OPEN bills, oldest first,
-    // so each bill's status / amount_due stays in sync with the khata.
-    // Without this, a bill stays "unpaid" even after the udhaar is cleared.
-    double remaining = amt;
-    final openBills = await db.rawQuery(
-      "SELECT id, total_amount, amount_paid, amount_due FROM bills "
-          "WHERE customer_id = ? AND status != 'paid' ORDER BY created_at ASC",
-      [widget.customerId],
+    // Records the payment, allocates it across the customer's OPEN bills
+    // (oldest first, so each bill's status/amount_due stays in sync with the
+    // khata), and updates the customer's total_due aggregate — atomically.
+    // ('Cash received' kept as a stable internal value; it is shown
+    // translated in the ledger via cust_cash_received)
+    await CustomerRepository.instance.recordPayment(
+      customerId: widget.customerId,
+      amount: amt,
     );
-    for (final bill in openBills) {
-      if (remaining <= 0) break;
-      final total = (bill['total_amount'] as num).toDouble();
-      final paid = (bill['amount_paid'] as num?)?.toDouble() ?? 0;
-      final due = (bill['amount_due'] as num?)?.toDouble() ?? (total - paid);
-      if (due <= 0) continue;
-      final applied = remaining >= due ? due : remaining;
-      final newDue = due - applied;
-      await db.update(
-        'bills',
-        {
-          'amount_paid': paid + applied,
-          'amount_due': newDue,
-          'status': newDue <= 0 ? 'paid' : 'partial',
-        },
-        where: 'id = ?',
-        whereArgs: [bill['id']],
-      );
-      remaining -= applied;
-    }
-
-    // Update customer due (khata aggregate)
-    await db.rawUpdate(
-        "UPDATE customers SET total_due = MAX(0, total_due - ?) WHERE id = ?",
-        [amt, widget.customerId]);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
