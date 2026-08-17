@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/repositories/auth_repository.dart';
 
 class ShopSetupScreen extends StatefulWidget {
   const ShopSetupScreen({super.key});
@@ -86,6 +87,18 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
     await prefs.setString('shop_gstin', _gstinCtrl.text.trim());
     await prefs.setString('business_type', _businessType);
     if (logoPath != null) await prefs.setString('shop_logo', logoPath);
+
+    // Mirrors this shop into Supabase (organizations/shops/shop_staff) on
+    // first save after login. No-ops entirely if Supabase isn't configured
+    // or there's no session (see AuthRepository.ensureCloudShop) — never
+    // blocks local setup from completing either way.
+    await AuthRepository.instance.ensureCloudShop(
+      name: _nameCtrl.text.trim(),
+      businessType: _businessType,
+      address: _addressCtrl.text.trim(),
+      mobile: _mobileCtrl.text.trim(),
+      gstin: _gstinCtrl.text.trim(),
+    );
 
     if (!mounted) return;
 
