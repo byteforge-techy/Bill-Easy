@@ -54,6 +54,12 @@ dependencies:
 
   # HTTP
   http: ^1.2.2
+
+  # Supabase (cloud sync backend — Phase 1)
+  supabase_flutter: ^2.8.0
+  connectivity_plus: ^6.1.0
+  uuid: ^4.5.1
+
   # Thermal printing (58mm Bluetooth ESC/POS)
   print_bluetooth_thermal: ^1.1.0
   esc_pos_utils_plus: ^2.0.4
