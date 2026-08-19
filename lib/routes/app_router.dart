@@ -21,6 +21,8 @@ import '../features/inventory/screens/excel_import_screen.dart';
 import '../features/settings/screens/printer_settings_screen.dart';
 import '../features/settings/screens/license_screen.dart';
 import '../core/license/license_service.dart';
+import '../core/supabase/supabase_bootstrap.dart';
+import '../core/repositories/auth_repository.dart';
 import '../features/settings/screens/gst_settings_screen.dart';
 import '../features/expenses/screens/expenses_screen.dart';
 import '../features/reports/screens/gst_report_screen.dart';
@@ -32,13 +34,40 @@ final appRouter = GoRouter(
   initialLocation: '/splash',
   debugLogDiagnostics: false,
   redirect: (context, state) async {
+    final loc = state.matchedLocation;
+
+    // Splash screen handles its own timed navigation — never intercept it.
+    if (loc == '/splash') return null;
+
+    const authRoutes = {'/login', '/otp'};
+
+    // Phase 2 auth gate. Only enforced when Supabase is actually configured
+    // (SUPABASE_URL / SUPABASE_ANON_KEY set via --dart-define). Without it —
+    // local dev, or any build that hasn't wired credentials — this falls
+    // straight through to `authed = true`, reproducing the exact pre-Phase-2
+    // behavior below. Billing must never be blocked by cloud auth being
+    // unconfigured or unreachable.
+    final authRequired = SupabaseBootstrap.isConfigured;
+    final authed = !authRequired || AuthRepository.instance.hasSession;
+
+    if (!authed) {
+      return authRoutes.contains(loc) ? null : '/login';
+    }
+
     final prefs = await SharedPreferences.getInstance();
     final shopName = prefs.getString('shop_name') ?? '';
     final mpin = prefs.getString('mpin') ?? '';
-    final loc = state.matchedLocation;
+
+    // Just finished login (or auth wasn't required) — send into the local
+    // onboarding flow instead of leaving the user stranded on /login or /otp.
+    if (authRoutes.contains(loc)) {
+      if (shopName.isEmpty) return '/setup';
+      if (mpin.isEmpty) return '/mpin-setup';
+      return '/';
+    }
 
     // Always allow these screens
-    final publicRoutes = ['/splash', '/setup', '/mpin', '/mpin-setup'];
+    final publicRoutes = ['/setup', '/mpin', '/mpin-setup'];
     if (publicRoutes.contains(loc)) return null;
 
     // No shop setup yet
