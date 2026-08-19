@@ -6,7 +6,12 @@ import '../../../core/l10n/app_localizations.dart';
 import '../widgets/qty_input_dialog.dart';
 
 class NewBillScreen extends StatefulWidget {
-  const NewBillScreen({super.key});
+  // Phase 5: set when this bill is being created from the restaurant
+  // table/order flow (restaurant_tables_screen.dart). Both null/'retail'
+  // for every other vertical — no behavior change there.
+  final int? tableId;
+  final String orderType;
+  const NewBillScreen({super.key, this.tableId, this.orderType = 'retail'});
 
   @override
   State<NewBillScreen> createState() => _NewBillScreenState();
@@ -191,6 +196,8 @@ class _NewBillScreenState extends State<NewBillScreen> {
       'total_gst': _totalGst,
       'discount': _discount,
       'total_amount': _total,
+      'table_id': widget.tableId,
+      'order_type': widget.orderType,
     });
   }
 

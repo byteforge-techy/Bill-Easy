@@ -115,11 +115,28 @@ class AuthRepository {
     }
   }
 
+  /// Maps the local business_type label (from shop_setup_screen.dart) to
+  /// the shop_type column in Supabase. Keep in sync with the check
+  /// constraint in supabase/migrations/0001_init_schema.sql and the
+  /// 0004 migration that extends it (Phase 5).
   String _mapShopType(String businessType) {
     switch (businessType.toLowerCase()) {
       case 'kirana':
         return 'kirana';
+      case 'fmcg':
+        return 'fmcg';
+      case 'mobile shop':
+        return 'mobile';
+      case 'electronics':
+        return 'electronics';
+      case 'restaurant':
+        return 'restaurant';
+      case 'medical':
+        return 'medical';
       default:
+        // Supermarket, Wholesale, Other, and anything unrecognized fall
+        // back to 'general' — a plain product-billing shop with no
+        // vertical-specific fields, same as before Phase 5.
         return 'general';
     }
   }

@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/repositories/inventory_repository.dart';
 import '../../../core/scanner/barcode_scanner_screen.dart';
 import '../../../core/l10n/app_localizations.dart';
@@ -29,6 +30,22 @@ class _AddProductScreenState extends State<AddProductScreen> {
   bool _saving = false;
   bool get _isEdit => widget.product != null;
 
+  // Phase 5: which vertical-specific section to show, driven by the shop's
+  // business_type (set at onboarding — see shop_setup_screen.dart). Kept as
+  // simple booleans rather than a bigger config system for this first pass.
+  String _shopBusinessType = 'Kirana';
+  bool get _isImeiVertical =>
+      _shopBusinessType == 'Mobile Shop' || _shopBusinessType == 'Electronics';
+  bool get _isFmcgVertical => _shopBusinessType == 'FMCG';
+
+  bool _trackImei = false;
+  final _imeiCtrl = TextEditingController(); // one per line
+  final _warrantyCtrl = TextEditingController();
+
+  bool _trackBatch = false;
+  final _batchNoCtrl = TextEditingController();
+  DateTime? _expiryDate;
+
   final _units = ['piece', 'kg', 'g', 'litre', 'ml', 'box', 'dozen', 'pack'];
   final _categories = ['General', 'Grocery', 'Dairy', 'Beverages', 'Snacks', 'Personal Care', 'Household', 'Other'];
   final _gstRates = [0.0, 5.0, 12.0, 18.0, 28.0];
@@ -36,7 +53,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
   @override
   void initState() {
     super.initState();
+    _loadShopType();
     if (_isEdit) _prefill();
+  }
+
+  Future<void> _loadShopType() async {
+    final prefs = await SharedPreferences.getInstance();
+    final type = prefs.getString('business_type') ?? 'Kirana';
+    if (mounted) setState(() => _shopBusinessType = type);
   }
 
   void _prefill() {
@@ -59,6 +83,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
     _nameCtrl.dispose(); _sellingCtrl.dispose(); _purchaseCtrl.dispose();
     _mrpCtrl.dispose(); _stockCtrl.dispose(); _alertCtrl.dispose();
     _hsnCtrl.dispose(); _barcodeCtrl.dispose();
+    _imeiCtrl.dispose(); _warrantyCtrl.dispose(); _batchNoCtrl.dispose();
     super.dispose();
   }
 
@@ -66,7 +91,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
 
-    await InventoryRepository.instance.saveProduct(
+    final customAttributes = <String, dynamic>{};
+    if (_isImeiVertical && _trackImei) customAttributes['imei_tracked'] = true;
+    if (_isFmcgVertical && _trackBatch) customAttributes['batch_tracked'] = true;
+
+    final productId = await InventoryRepository.instance.saveProduct(
       id: _isEdit ? (widget.product as Map)['id'] : null,
       name: _nameCtrl.text.trim(),
       hsnCode: _hsnCtrl.text.trim(),
@@ -79,7 +108,37 @@ class _AddProductScreenState extends State<AddProductScreen> {
       stock: int.tryParse(_stockCtrl.text) ?? 0,
       lowStockAlert: int.tryParse(_alertCtrl.text) ?? 5,
       barcode: _barcodeCtrl.text.trim(),
+      customAttributes: customAttributes.isEmpty ? null : customAttributes,
     );
+
+    // Phase 5: for a NEW product only — editing an existing IMEI/batch
+    // product doesn't re-add units/batches here (that's a follow-up: a
+    // dedicated "add stock" flow per product, not the same-name-collision
+    // risk of re-running this on every edit).
+    if (!_isEdit) {
+      if (_isImeiVertical && _trackImei && _imeiCtrl.text.trim().isNotEmpty) {
+        final identifiers = _imeiCtrl.text
+            .split(RegExp(r'[\n,]'))
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty);
+        final warranty = int.tryParse(_warrantyCtrl.text);
+        for (final id in identifiers) {
+          await InventoryRepository.instance.addProductUnit(
+            productId: productId,
+            identifier: id,
+            warrantyMonths: warranty,
+          );
+        }
+      }
+      if (_isFmcgVertical && _trackBatch && _batchNoCtrl.text.trim().isNotEmpty) {
+        await InventoryRepository.instance.addProductBatch(
+          productId: productId,
+          batchNo: _batchNoCtrl.text.trim(),
+          expiryDate: _expiryDate?.toIso8601String(),
+          qty: double.tryParse(_stockCtrl.text) ?? 0,
+        );
+      }
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -237,7 +296,78 @@ class _AddProductScreenState extends State<AddProductScreen> {
                   },
                 ),
               ]),
-              const SizedBox(height: 32),
+              const SizedBox(height: 20),
+
+              // Phase 5: vertical-specific sections, shown only for the
+              // shop's business type (loaded from onboarding).
+              if (_isImeiVertical) ...[
+                _section('IMEI / Serial tracking'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Track IMEI/Serial numbers',
+                      style: TextStyle(fontSize: 14)),
+                  subtitle: const Text(
+                      'Each unit sold can be picked by IMEI at billing time',
+                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  value: _trackImei,
+                  onChanged: (v) => setState(() => _trackImei = v),
+                  activeColor: const Color(0xFF185FA5),
+                ),
+                if (_trackImei) ...[
+                  const SizedBox(height: 8),
+                  _label('IMEI / Serial numbers (one per line, or comma-separated)'),
+                  TextFormField(
+                    controller: _imeiCtrl,
+                    maxLines: 4,
+                    decoration: _inputDeco('e.g. 359123456789012'),
+                  ),
+                  const SizedBox(height: 12),
+                  _field('Warranty (months)', _warrantyCtrl,
+                      hint: 'e.g. 12', type: TextInputType.number),
+                ],
+                const SizedBox(height: 12),
+              ],
+
+              if (_isFmcgVertical) ...[
+                _section('Batch & expiry tracking'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Track batch & expiry date',
+                      style: TextStyle(fontSize: 14)),
+                  subtitle: const Text(
+                      'Get alerts before stock expires; oldest batch sold first',
+                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  value: _trackBatch,
+                  onChanged: (v) => setState(() => _trackBatch = v),
+                  activeColor: const Color(0xFF185FA5),
+                ),
+                if (_trackBatch) ...[
+                  const SizedBox(height: 8),
+                  _field('Batch number', _batchNoCtrl, hint: 'e.g. B2026-08'),
+                  const SizedBox(height: 12),
+                  _label('Expiry date'),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.now().add(const Duration(days: 180)),
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
+                      );
+                      if (picked != null) setState(() => _expiryDate = picked);
+                    },
+                    child: InputDecorator(
+                      decoration: _inputDeco('Select expiry date'),
+                      child: Text(
+                        _expiryDate == null
+                            ? ''
+                            : '${_expiryDate!.day}/${_expiryDate!.month}/${_expiryDate!.year}',
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+              ],
 
               // Save button
               SizedBox(

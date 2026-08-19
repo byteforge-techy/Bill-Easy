@@ -51,6 +51,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _lowStockCount = 0;
   bool _loading = true;
   String _shopName = 'My Shop';
+  // Phase 5: drives whether the 'Tables' quick action shows up.
+  String _businessType = '';
 
   @override
   void initState() {
@@ -61,6 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _loadStats() async {
     final prefs = await SharedPreferences.getInstance();
     final shopName = prefs.getString('shop_name') ?? 'My Shop';
+    final businessType = prefs.getString('business_type') ?? '';
 
     final db = await DbHelper.instance.db;
     final today = DateTime.now();
@@ -81,6 +84,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) {
       setState(() {
         _shopName = shopName;
+        _businessType = businessType;
         _todaySales = (salesResult.first['total'] as num?)?.toDouble() ?? 0;
         _todayBills = (salesResult.first['count'] as int?) ?? 0;
         _totalUdhaar = (udhaarResult.first['total'] as num?)?.toDouble() ?? 0;
@@ -204,6 +208,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     icon: Icons.account_balance_wallet_outlined,
                     onTap: () => context.push('/expenses'),
                   ),
+                  // Phase 5: restaurant-only entry point to the table/order
+                  // billing flow. Every other vertical's grid is unchanged.
+                  if (_businessType == 'Restaurant')
+                    _ActionTile(
+                      label: 'Tables',
+                      icon: Icons.table_restaurant_outlined,
+                      onTap: () => context.push('/restaurant/tables'),
+                    ),
                 ],
               ),
 
