@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/repositories/billing_repository.dart';
+import '../../../core/repositories/table_repository.dart';
 import '../../../core/upi/upi_qr.dart';
 import '../../../core/l10n/app_localizations.dart';
 
@@ -66,7 +67,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
         amountPaid: _amountPaid,
         customerId: customer?['id'],
         customerName: customer?['name'],
+        tableId: _bill['table_id'] as int?,
+        orderType: (_bill['order_type'] as String?) ?? 'retail',
       );
+
+      // Phase 5: a dine-in bill just got paid — free the table so it shows
+      // up as available again on the tables grid.
+      final tableId = _bill['table_id'] as int?;
+      if (tableId != null) {
+        await TableRepository.instance.setStatus(tableId, 'free');
+      }
 
       if (!mounted) return;
 

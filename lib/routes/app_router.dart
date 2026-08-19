@@ -26,6 +26,7 @@ import '../core/repositories/auth_repository.dart';
 import '../features/settings/screens/gst_settings_screen.dart';
 import '../features/expenses/screens/expenses_screen.dart';
 import '../features/reports/screens/gst_report_screen.dart';
+import '../features/restaurant/screens/restaurant_tables_screen.dart';
 import '../features/settings/screens/language_screen.dart';
 import '../features/customers/screens/customer_import_screen.dart';
 
@@ -94,7 +95,13 @@ final appRouter = GoRouter(
     GoRoute(path: '/mpin-setup', builder: (_, __) => const MpinScreen(isSetup: true)),
 
     // ── Billing flow (full screen, no bottom nav) ──────────────────────
-    GoRoute(path: '/billing/new',     builder: (_, __) => const NewBillScreen()),
+    GoRoute(path: '/billing/new',     builder: (_, s) {
+      final extra = s.extra as Map?;
+      return NewBillScreen(
+        tableId: extra?['tableId'] as int?,
+        orderType: (extra?['orderType'] as String?) ?? 'retail',
+      );
+    }),
     GoRoute(path: '/billing/payment', builder: (_, s) => PaymentScreen(bill: s.extra)),
     GoRoute(path: '/billing/success', builder: (_, s) => BillSuccessScreen(bill: s.extra)),
 
@@ -155,6 +162,7 @@ final appRouter = GoRouter(
         GoRoute(path: '/gst-settings', builder: (_, __) => const GstSettingsScreen()),
         GoRoute(path: '/expenses', builder: (_, __) => const ExpensesScreen()),
         GoRoute(path: '/gst-report', builder: (_, __) => const GstReportScreen()),
+        GoRoute(path: '/restaurant/tables', builder: (_, __) => const RestaurantTablesScreen()),
         GoRoute(path: '/language', builder: (_, __) => const LanguageScreen()),
         GoRoute(
           path: '/customers-import',

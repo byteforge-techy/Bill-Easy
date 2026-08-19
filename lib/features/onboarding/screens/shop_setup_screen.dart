@@ -25,7 +25,22 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
   File? _logoFile;
   String? _existingLogoPath;
 
-  final _types = ['Kirana', 'Supermarket', 'Wholesale', 'Retail', 'Other'];
+  // Phase 5: expanded from the original Kirana-centric set
+  // (Kirana/Supermarket/Wholesale/Retail/Other) to the actual verticals the
+  // app now supports. See AuthRepository._mapShopType() for how each maps
+  // to the shop_type column in Supabase, and add_product_screen.dart /
+  // restaurant_billing_screen.dart for how shop_type drives which UI shows.
+  final _types = [
+    'Kirana',
+    'FMCG',
+    'Mobile Shop',
+    'Electronics',
+    'Restaurant',
+    'Medical',
+    'Supermarket',
+    'Wholesale',
+    'Other',
+  ];
 
   @override
   void initState() {

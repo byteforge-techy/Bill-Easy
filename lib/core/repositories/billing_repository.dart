@@ -81,6 +81,10 @@ class BillingRepository {
     int? customerId,
     String? customerName,
     String? notes,
+    // Phase 5: restaurant table/order billing. Null/'retail' for every
+    // other vertical — no change to the insert shape otherwise.
+    int? tableId,
+    String orderType = 'retail',
   }) async {
     final db = await DbHelper.instance.db;
     final due = totalAmount - amountPaid;
@@ -110,6 +114,8 @@ class BillingRepository {
         'amount_due': due > 0 ? due : 0,
         'status': status,
         'notes': notes,
+        'table_id': tableId,
+        'order_type': orderType,
         'created_at': now,
       });
 

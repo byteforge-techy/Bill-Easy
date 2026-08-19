@@ -16,7 +16,7 @@ class DbHelper {
     final dbPath = await getDatabasesPath();
     return openDatabase(
       join(dbPath, 'billeasy.db'),
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -31,6 +31,9 @@ class DbHelper {
       final seed = (existing.first['c'] as int?) ?? 0;
       await db.insert('app_counters', {'key': 'bill_seq', 'value': seed});
     }
+    if (oldVersion < 3) {
+      await _createMultiVerticalTables(db);
+    }
   }
 
   Future<void> _createCountersTable(Database db) async {
@@ -40,6 +43,58 @@ class DbHelper {
         value INTEGER NOT NULL DEFAULT 0
       )
     ''');
+  }
+
+  // Phase 5: multi-vertical support (FMCG batch/expiry, Mobile/Electronics
+  // IMEI-serial tracking, Restaurant table/order billing). Mirrors the
+  // Supabase-side 0004 migration so the shape is ready for Phase 3/4 sync
+  // later, even though nothing syncs yet.
+  Future<void> _createMultiVerticalTables(Database db) async {
+    // Free-form vertical-specific fields, JSON-encoded. Mirrors
+    // products.custom_attributes jsonb in Supabase.
+    await db.execute(
+        "ALTER TABLE products ADD COLUMN custom_attributes TEXT");
+
+    await db.execute('''
+      CREATE TABLE product_units (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        identifier TEXT NOT NULL,
+        identifier_type TEXT NOT NULL DEFAULT 'imei',
+        status TEXT NOT NULL DEFAULT 'in_stock',
+        warranty_months INTEGER,
+        sold_in_bill_id INTEGER,
+        created_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE product_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        batch_no TEXT NOT NULL,
+        expiry_date TEXT,
+        qty REAL NOT NULL DEFAULT 0,
+        created_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE restaurant_tables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        seats INTEGER,
+        status TEXT NOT NULL DEFAULT 'free',
+        created_at TEXT
+      )
+    ''');
+
+    await db.execute(
+        "ALTER TABLE bills ADD COLUMN table_id INTEGER REFERENCES restaurant_tables(id)");
+    await db.execute(
+        "ALTER TABLE bills ADD COLUMN order_type TEXT NOT NULL DEFAULT 'retail'");
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -71,6 +126,7 @@ class DbHelper {
         low_stock_alert INTEGER DEFAULT 5,
         barcode TEXT,
         is_active INTEGER DEFAULT 1,
+        custom_attributes TEXT,
         created_at TEXT
       )
     ''');
@@ -154,5 +210,48 @@ class DbHelper {
     // across devices once multi-device sync exists.
     await _createCountersTable(db);
     await db.insert('app_counters', {'key': 'bill_seq', 'value': 0});
+
+    // Phase 5: multi-vertical tables (see _createMultiVerticalTables for
+    // the upgrade-path version of the same schema). Created here directly
+    // for fresh installs — restaurant_tables must exist before the
+    // bills.table_id ALTER below.
+    await db.execute('''
+      CREATE TABLE product_units (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        identifier TEXT NOT NULL,
+        identifier_type TEXT NOT NULL DEFAULT 'imei',
+        status TEXT NOT NULL DEFAULT 'in_stock',
+        warranty_months INTEGER,
+        sold_in_bill_id INTEGER,
+        created_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE product_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        batch_no TEXT NOT NULL,
+        expiry_date TEXT,
+        qty REAL NOT NULL DEFAULT 0,
+        created_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE restaurant_tables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        seats INTEGER,
+        status TEXT NOT NULL DEFAULT 'free',
+        created_at TEXT
+      )
+    ''');
+
+    await db.execute("ALTER TABLE bills ADD COLUMN table_id INTEGER REFERENCES restaurant_tables(id)");
+    await db.execute("ALTER TABLE bills ADD COLUMN order_type TEXT NOT NULL DEFAULT 'retail'");
   }
 }
