@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/security/mpin_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -23,14 +24,14 @@ class _SplashScreenState extends State<SplashScreen> {
 
     final prefs = await SharedPreferences.getInstance();
     final shopName = prefs.getString('shop_name');
-    final mpin = prefs.getString('mpin');
+    final mpinSet = await MpinService.instance.isSet();
 
     if (!mounted) return;
 
     if (shopName == null || shopName.isEmpty) {
       // First time — setup shop
       context.go('/setup');
-    } else if (mpin == null || mpin.isEmpty) {
+    } else if (!mpinSet) {
       // Shop set up but no MPIN yet — set MPIN
       context.go('/mpin-setup');
     } else {

@@ -59,6 +59,7 @@ class LicenseService {
   static const _kActivatedAt = 'license_activated_at';
   static const _kLastSeen = 'license_last_seen';
   static const _kUsedNonces = 'license_used_nonces';
+  static const _kSignedCode = 'license_signed_code';
 
   // ── Evaluate current status ───────────────────────────────────────────────
 
@@ -76,10 +77,32 @@ class LicenseService {
     (lastSeen == null || now.isAfter(lastSeen)) ? now : lastSeen;
     await prefs.setString(_kLastSeen, newLastSeen.toIso8601String());
 
-    final plan = prefs.getString(_kPlan);
-    final paidStr = prefs.getString(_kPaidUntil);
-    final paidUntil =
-    paidStr == null ? null : DateTime.tryParse(paidStr);
+    // Hardening (bug #9): if this install was activated with a SIGNED code,
+    // re-verify that code on every check and take paid-until from the verified
+    // payload — NOT from the plaintext pref. So editing 'license_paid_until' on
+    // a rooted phone has no effect; a tampered/removed code reads as locked.
+    // Admin/testing activations (no signed code) still use the plaintext pref.
+    final signed = prefs.getString(_kSignedCode);
+    var plan = prefs.getString(_kPlan);
+    DateTime? paidUntil;
+
+    if (signed != null && signed.isNotEmpty) {
+      final id = await LicenseCodes.installId();
+      final payload = await LicenseCodes.verify(signed, id);
+      if (payload == null) {
+        // Code present but no longer valid for this install → treat as expired.
+        return LicenseInfo(
+          status: LicenseStatus.locked,
+          plan: plan,
+          paidUntil: DateTime.tryParse(prefs.getString(_kPaidUntil) ?? ''),
+        );
+      }
+      paidUntil = payload.paidUntil;
+      plan = payload.plan;
+    } else {
+      final paidStr = prefs.getString(_kPaidUntil);
+      paidUntil = paidStr == null ? null : DateTime.tryParse(paidStr);
+    }
 
     if (paidUntil == null) {
       return const LicenseInfo(status: LicenseStatus.notActivated);
@@ -139,6 +162,8 @@ class LicenseService {
     }
 
     await activate(plan: payload.plan, paidUntil: payload.paidUntil);
+    // Persist the signed code so check() can re-verify it every time.
+    await prefs.setString(_kSignedCode, code.trim());
 
     if (payload.nonce.isNotEmpty) {
       used.add(payload.nonce);
@@ -156,6 +181,10 @@ class LicenseService {
   /// Activate or re-activate with an explicit paid-until date.
   Future<void> activate({required String plan, required DateTime paidUntil}) async {
     final prefs = await SharedPreferences.getInstance();
+    // Drop any stored signed code by default: a manual/admin activation should
+    // govern via the plaintext date. activateWithCode() re-sets the code right
+    // after calling this, so signed activations stay signed.
+    await prefs.remove(_kSignedCode);
     await prefs.setString(_kPlan, plan);
     await prefs.setString(_kPaidUntil, _dateOnly(paidUntil).toIso8601String());
     if (!prefs.containsKey(_kActivatedAt)) {
@@ -190,6 +219,7 @@ class LicenseService {
     await prefs.remove(_kPlan);
     await prefs.remove(_kPaidUntil);
     await prefs.remove(_kActivatedAt);
+    await prefs.remove(_kSignedCode);
     // Keep _kLastSeen so rollback protection survives.
     // Keep _kUsedNonces so a reset can't recycle an old code.
   }

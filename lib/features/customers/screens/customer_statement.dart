@@ -64,42 +64,36 @@ Future<File> _buildStatementPdf(int customerId) async {
   final mobile = (c['mobile'] ?? '').toString();
   final due = (c['total_due'] as num?)?.toDouble() ?? 0;
 
-  final bills = await db.rawQuery(
-      "SELECT bill_number, total_amount, amount_due, created_at, 'bill' as kind "
-          "FROM bills WHERE customer_id = ?",
-      [customerId]);
-  final pays = await db.rawQuery(
-      "SELECT notes, amount, created_at, 'payment' as kind "
-          "FROM payments WHERE customer_id = ? AND type = 'payment'",
+  // The payments ledger is the single source of truth for the khata:
+  //   'credit'  = udhaar given (bill on credit, or an upward edit adjustment)
+  //   'payment' = cash/UPI received (incl. downward edits)
+  // Running balance = Σcredit − Σpayment, which reconciles EXACTLY to the
+  // customer's stored total_due (both are derived from these same rows).
+  // Reading bills.amount_due here used to double-count every payment.
+  final entries = await db.rawQuery(
+      "SELECT type, amount, notes, created_at "
+          "FROM payments WHERE customer_id = ? "
+          "ORDER BY created_at ASC, id ASC",
       [customerId]);
 
-  final entries = <Map<String, dynamic>>[...bills, ...pays];
-  entries.sort((a, b) => (a['created_at'] ?? '')
-      .toString()
-      .compareTo((b['created_at'] ?? '').toString()));
-
-  // Build ledger rows with a running balance (debit = bill credit taken,
-  // credit = payment). Final balance reconciles to the customer's total_due.
   double bal = 0;
   final rows = <List<String>>[];
   for (final e in entries) {
     final date = DateTime.tryParse(e['created_at']?.toString() ?? '');
     final dateStr = date != null ? DateFormat('dd/MM/yy').format(date) : '';
-    if (e['kind'] == 'bill') {
-      final total = (e['total_amount'] as num?)?.toDouble() ?? 0;
-      final credit = (e['amount_due'] as num?)?.toDouble() ?? 0;
-      bal += credit;
+    final amt = (e['amount'] as num?)?.toDouble() ?? 0;
+    final note = (e['notes'] ?? '').toString().trim();
+    if (e['type'] == 'credit') {
+      bal += amt;
       rows.add([
         dateStr,
-        'Bill ${e['bill_number']}  (${_d(total)})',
-        credit > 0 ? _d(credit) : '-',
+        note.isEmpty ? 'Credit' : note,
+        _d(amt),
         '-',
         _d(bal),
       ]);
     } else {
-      final amt = (e['amount'] as num?)?.toDouble() ?? 0;
       bal -= amt;
-      final note = (e['notes'] ?? '').toString().trim();
       rows.add([
         dateStr,
         note.isEmpty ? 'Payment received' : note,
@@ -156,10 +150,15 @@ Future<File> _buildStatementPdf(int customerId) async {
           child: pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text(due > 0 ? 'Outstanding (Udhaar)' : 'No dues',
+              pw.Text(
+                  due > 0
+                      ? 'Outstanding (Udhaar)'
+                      : due < 0
+                          ? 'Advance (in credit)'
+                          : 'No dues',
                   style: pw.TextStyle(
                       fontSize: 12, fontWeight: pw.FontWeight.bold)),
-              pw.Text(_d(due),
+              pw.Text(_d(due.abs()),
                   style: pw.TextStyle(
                       fontSize: 16,
                       fontWeight: pw.FontWeight.bold,

@@ -1,0 +1,263 @@
+diff --git a/README.md b/README.md
+index fe12da7..751850a 100644
+--- a/README.md
++++ b/README.md
+@@ -50,13 +50,20 @@ committed. For a release build:
+ flutter pub get
+ flutter build apk --release \
+   --dart-define=BILLEASY_UPI_ID=yourvpa@okaxis \
+-  --dart-define=BILLEASY_PAYEE_NAME=BillEasy
++  --dart-define=BILLEASY_PAYEE_NAME=BillEasy \
++  --dart-define=BILLEASY_ADMIN_CODE=your-secret-reset-code
+   # (optional, Phase 2 cloud auth)
+   # --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+ ```
+ 
+ Keep a local `build.sh` with that command — it is gitignored.
+ 
++- Without `BILLEASY_UPI_ID` the subscription card shows "payment not set up"
++  instead of a QR.
++- Without `BILLEASY_ADMIN_CODE` the "reset all data" option stays locked.
++- Release builds activate **only** via a signed code; manual activation dates
++  are honoured in debug builds only.
++
+ ### License activation (Option A)
+ 
+ Real activation uses offline **Ed25519 signed codes** bound to each install:
+diff --git a/lib/core/database/db_helper.dart b/lib/core/database/db_helper.dart
+index 121bc72..979aba1 100644
+--- a/lib/core/database/db_helper.dart
++++ b/lib/core/database/db_helper.dart
+@@ -16,7 +16,7 @@ class DbHelper {
+     final dbPath = await getDatabasesPath();
+     return openDatabase(
+       join(dbPath, 'billeasy.db'),
+-      version: 2,
++      version: 3,
+       onCreate: _onCreate,
+       onUpgrade: _onUpgrade,
+     );
+@@ -31,6 +31,59 @@ class DbHelper {
+       final seed = (existing.first['c'] as int?) ?? 0;
+       await db.insert('app_counters', {'key': 'bill_seq', 'value': seed});
+     }
++    if (oldVersion < 3) {
++      await _reconcileLedgerV3(db);
++    }
++  }
++
++  /// One-time fix for data written by the old (pre-ledger) code.
++  ///
++  /// From v3, customers.total_due is derived from the payments ledger. Older
++  /// builds could leave the ledger out of step with total_due:
++  ///   • deleting a bill left its 'credit' row behind (orphan rows)
++  ///   • editing a bill's payment changed total_due but wrote no ledger row
++  ///
++  /// We keep the balance the shopkeeper has been SEEING (old total_due) as the
++  /// truth, and make the ledger agree with it:
++  ///   1. drop ledger rows that point at bills which no longer exist
++  ///   2. for each customer, post one 'Balance adjustment' row for any
++  ///      remaining difference between total_due and the ledger sum
++  /// After this, the statement PDF and total_due match for every customer, and
++  /// no balance visibly changes on upgrade.
++  Future<void> _reconcileLedgerV3(Database db) async {
++    await db.rawDelete(
++      'DELETE FROM payments '
++      'WHERE bill_id IS NOT NULL AND bill_id NOT IN (SELECT id FROM bills)',
++    );
++
++    final rows = await db.rawQuery('''
++      SELECT c.id AS id,
++             COALESCE(c.total_due, 0) AS stored,
++             COALESCE((SELECT SUM(CASE p.type
++                                    WHEN 'credit'  THEN p.amount
++                                    WHEN 'payment' THEN -p.amount
++                                    ELSE 0 END)
++                       FROM payments p WHERE p.customer_id = c.id), 0) AS ledger
++      FROM customers c
++    ''');
++
++    final now = DateTime.now().toIso8601String();
++    for (final r in rows) {
++      final id = r['id'] as int;
++      final stored = (r['stored'] as num).toDouble();
++      final ledger = (r['ledger'] as num).toDouble();
++      final diff = stored - ledger;
++      if (diff.abs() < 0.01) continue; // already consistent (paise rounding)
++
++      await db.insert('payments', {
++        'customer_id': id,
++        'bill_id': null,
++        'amount': diff.abs(),
++        'type': diff > 0 ? 'credit' : 'payment',
++        'notes': 'Balance adjustment (app update)',
++        'created_at': now,
++      });
++    }
+   }
+ 
+   Future<void> _createCountersTable(Database db) async {
+diff --git a/lib/core/license/license_service.dart b/lib/core/license/license_service.dart
+index 9e1a5db..80aec1b 100644
+--- a/lib/core/license/license_service.dart
++++ b/lib/core/license/license_service.dart
+@@ -16,6 +16,7 @@
+ // Storage: SharedPreferences (consistent with shop/MPIN config).
+ // ─────────────────────────────────────────────────────────────────────────────
+ 
++import 'package:flutter/foundation.dart' show kReleaseMode;
+ import 'package:shared_preferences/shared_preferences.dart';
+ import 'license_codes.dart';
+ 
+@@ -99,7 +100,13 @@ class LicenseService {
+       }
+       paidUntil = payload.paidUntil;
+       plan = payload.plan;
++    } else if (kReleaseMode) {
++      // Release (shop) builds activate ONLY via a signed code. Without one,
++      // the install is not activated — even if someone wrote a date into
++      // 'license_paid_until' on a rooted phone (bug: plaintext fallback).
++      return const LicenseInfo(status: LicenseStatus.notActivated);
+     } else {
++      // Debug/testing builds only: honour manual activate() dates.
+       final paidStr = prefs.getString(_kPaidUntil);
+       paidUntil = paidStr == null ? null : DateTime.tryParse(paidStr);
+     }
+diff --git a/lib/features/customers/screens/customers_screen.dart b/lib/features/customers/screens/customers_screen.dart
+index 7a76aad..3628376 100644
+--- a/lib/features/customers/screens/customers_screen.dart
++++ b/lib/features/customers/screens/customers_screen.dart
+@@ -65,8 +65,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
+     if (result == true) _load();
+   }
+ 
+-  double get _totalDue =>
+-      _customers.fold(0, (s, c) => s + ((c['total_due'] as num?)?.toDouble() ?? 0));
++  // Sum of what customers OWE. Advances (negative balances) are excluded so
++  // they don't hide other customers' udhaar.
++  double get _totalDue => _customers.fold(0, (s, c) {
++        final d = (c['total_due'] as num?)?.toDouble() ?? 0;
++        return d > 0 ? s + d : s;
++      });
+ 
+   @override
+   Widget build(BuildContext context) {
+diff --git a/lib/features/dashboard/screens/dashboard_screen.dart b/lib/features/dashboard/screens/dashboard_screen.dart
+index f249464..78967d4 100644
+--- a/lib/features/dashboard/screens/dashboard_screen.dart
++++ b/lib/features/dashboard/screens/dashboard_screen.dart
+@@ -72,7 +72,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
+       [todayStr],
+     );
+     final udhaarResult = await db.rawQuery(
+-      "SELECT COALESCE(SUM(total_due),0) as total FROM customers",
++      // Only money customers OWE. Advances (negative balances) must not cancel
++      // out other customers' udhaar.
++      "SELECT COALESCE(SUM(CASE WHEN total_due > 0 THEN total_due ELSE 0 END),0) as total FROM customers",
+     );
+     final lowStock = await db.rawQuery(
+       "SELECT COUNT(*) as count FROM products WHERE stock <= low_stock_alert AND stock > 0 AND is_active = 1",
+diff --git a/lib/features/onboarding/screens/profile_screen.dart b/lib/features/onboarding/screens/profile_screen.dart
+index 21cc525..b977fd5 100644
+--- a/lib/features/onboarding/screens/profile_screen.dart
++++ b/lib/features/onboarding/screens/profile_screen.dart
+@@ -108,8 +108,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
+               onPressed: () => Navigator.pop(dialogCtx, false),
+               child: Text(context.tr('common_cancel'))),
+           FilledButton(
+-              onPressed: () =>
+-                  Navigator.pop(dialogCtx, ctrl.text == kAdminActivationCode),
++              // An unconfigured build (empty code) can never unlock reset.
++              onPressed: () => Navigator.pop(
++                  dialogCtx,
++                  kAdminActivationCode.isNotEmpty &&
++                      ctrl.text.trim() == kAdminActivationCode),
+               child: const Text('Unlock')),
+         ],
+       ),
+diff --git a/lib/features/settings/screens/license_screen.dart b/lib/features/settings/screens/license_screen.dart
+index 93feecc..0c06409 100644
+--- a/lib/features/settings/screens/license_screen.dart
++++ b/lib/features/settings/screens/license_screen.dart
+@@ -21,8 +21,13 @@ import 'package:intl/intl.dart';
+ import '../../../core/license/license_service.dart';
+ import '../widgets/subscription_pay_card.dart';
+ 
+-// Still used by the Profile "reset all data" gate. Keep non-guessable.
+-const String kAdminActivationCode = 'BE-MYBABY-QT';
++// Still used by the Profile "reset all data" gate.
++// Injected at build time so it never lives in the repo:
++//   --dart-define=BILLEASY_ADMIN_CODE=<your secret code>
++// If it is not provided, the reset gate stays permanently locked (empty
++// string never matches — see profile_screen._promptAdminCode).
++const String kAdminActivationCode =
++    String.fromEnvironment('BILLEASY_ADMIN_CODE', defaultValue: '');
+ 
+ class LicenseScreen extends StatefulWidget {
+   const LicenseScreen({super.key});
+diff --git a/lib/features/settings/widgets/subscription_pay_card.dart b/lib/features/settings/widgets/subscription_pay_card.dart
+index ff6c8bc..2c1cf84 100644
+--- a/lib/features/settings/widgets/subscription_pay_card.dart
++++ b/lib/features/settings/widgets/subscription_pay_card.dart
+@@ -22,10 +22,11 @@ import 'package:url_launcher/url_launcher.dart';
+ //     --dart-define=BILLEASY_PAYEE_NAME=BillEasy
+ //
+ // For convenience you can keep a build.sh (gitignored) with that command.
+-// The fallback below is intentionally a dummy so a mis-built APK can't silently
+-// collect money into a real personal account.
++// If the define is missing, the UPI ID is empty and the card shows a clear
++// "payment not set up" message instead of a QR that silently fails.
+ const String kBillEasyUpiId =
+-    String.fromEnvironment('BILLEASY_UPI_ID', defaultValue: 'example@upi');
++    String.fromEnvironment('BILLEASY_UPI_ID', defaultValue: '');
++const bool kUpiConfigured = kBillEasyUpiId != '';
+ const String kBillEasyPayeeName =
+     String.fromEnvironment('BILLEASY_PAYEE_NAME', defaultValue: 'BillEasy');
+ const double kSubscriptionAmount = 2999; // yearly price
+@@ -73,6 +74,7 @@ class SubscriptionPayCard extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
++    if (!kUpiConfigured) return const _UpiNotConfiguredCard();
+     final amount = kSubscriptionAmount.toStringAsFixed(0);
+     return Container(
+       width: double.infinity,
+@@ -227,4 +229,36 @@ class SubscriptionPayCard extends StatelessWidget {
+       ),
+     );
+   }
+-}
+\ No newline at end of file
++}
++
++/// Shown when the APK was built without --dart-define=BILLEASY_UPI_ID=...
++/// so nobody pays into a dummy/blank UPI ID by mistake.
++class _UpiNotConfiguredCard extends StatelessWidget {
++  const _UpiNotConfiguredCard();
++
++  @override
++  Widget build(BuildContext context) {
++    return Container(
++      width: double.infinity,
++      padding: const EdgeInsets.all(18),
++      decoration: BoxDecoration(
++        color: const Color(0xFFFFF4E5),
++        borderRadius: BorderRadius.circular(18),
++        border: Border.all(color: const Color(0xFFF0C27B)),
++      ),
++      child: const Column(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Text('Online payment is not set up in this app version',
++              style: TextStyle(
++                  fontWeight: FontWeight.w700, fontSize: 15, color: _ink)),
++          SizedBox(height: 6),
++          Text(
++              'Please do not pay yet. Contact BillEasy support to get the '
++              'correct payment details.',
++              style: TextStyle(fontSize: 13, color: _muted)),
++        ],
++      ),
++    );
++  }
++}

@@ -189,8 +189,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   children: [
                     Expanded(
                       child: _statBox(
-                        '${context.tr('bill_total')} ${context.tr('cust_due_word')}',
-                        '₹${due.toStringAsFixed(0)}',
+                        due < 0
+                            ? context.tr('cust_advance_word')
+                            : '${context.tr('bill_total')} ${context.tr('cust_due_word')}',
+                        '₹${due.abs().toStringAsFixed(0)}',
                         due > 0
                             ? const Color(0xFFFAECE7)
                             : const Color(0xFFEAF3DE),

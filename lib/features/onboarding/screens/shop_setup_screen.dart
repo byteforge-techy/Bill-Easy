@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/repositories/auth_repository.dart';
+import '../../../core/security/mpin_service.dart';
 
 class ShopSetupScreen extends StatefulWidget {
   const ShopSetupScreen({super.key});
@@ -118,8 +119,8 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
     if (!mounted) return;
 
     // Check if MPIN already set
-    final mpin = prefs.getString('mpin') ?? '';
-    context.go(mpin.isEmpty ? '/mpin-setup' : '/');
+    final mpinSet = await MpinService.instance.isSet();
+    context.go(!mpinSet ? '/mpin-setup' : '/');
   }
 
   @override

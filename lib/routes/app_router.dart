@@ -1,5 +1,6 @@
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/security/mpin_service.dart';
 import '../main.dart';
 import '../features/onboarding/screens/profile_screen.dart';
 import '../features/onboarding/screens/splash_screen.dart';
@@ -57,13 +58,13 @@ final appRouter = GoRouter(
 
     final prefs = await SharedPreferences.getInstance();
     final shopName = prefs.getString('shop_name') ?? '';
-    final mpin = prefs.getString('mpin') ?? '';
+    final mpinSet = await MpinService.instance.isSet();
 
     // Just finished login (or auth wasn't required) — send into the local
     // onboarding flow instead of leaving the user stranded on /login or /otp.
     if (authRoutes.contains(loc)) {
       if (shopName.isEmpty) return '/setup';
-      if (mpin.isEmpty) return '/mpin-setup';
+      if (!mpinSet) return '/mpin-setup';
       return '/';
     }
 
@@ -75,7 +76,7 @@ final appRouter = GoRouter(
     if (shopName.isEmpty) return '/setup';
 
     // No MPIN set yet
-    if (mpin.isEmpty) return '/mpin-setup';
+    if (!mpinSet) return '/mpin-setup';
 
     // All good — allow
     if (loc == '/billing/new') {

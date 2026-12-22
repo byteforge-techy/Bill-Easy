@@ -14,10 +14,21 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-// ── EDIT THESE ───────────────────────────────────────────────────────────────
-const String kBillEasyUpiId = 'writetochintanmusic-2@okaxis'; // TODO: your real UPI ID
-const String kBillEasyPayeeName = 'BillEasy';        // shown in the UPI app
-const double kSubscriptionAmount = 2999;             // yearly price
+// ── CONFIG (provided at build time, NOT committed) ───────────────────────────
+// The UPI ID is injected via --dart-define so it never lives in the public repo:
+//
+//   flutter build apk --release \
+//     --dart-define=BILLEASY_UPI_ID=yourvpa@okaxis \
+//     --dart-define=BILLEASY_PAYEE_NAME=BillEasy
+//
+// For convenience you can keep a build.sh (gitignored) with that command.
+// The fallback below is intentionally a dummy so a mis-built APK can't silently
+// collect money into a real personal account.
+const String kBillEasyUpiId =
+    String.fromEnvironment('BILLEASY_UPI_ID', defaultValue: 'example@upi');
+const String kBillEasyPayeeName =
+    String.fromEnvironment('BILLEASY_PAYEE_NAME', defaultValue: 'BillEasy');
+const double kSubscriptionAmount = 2999; // yearly price
 // ─────────────────────────────────────────────────────────────────────────────
 
 const _brand = Color(0xFF185FA5);

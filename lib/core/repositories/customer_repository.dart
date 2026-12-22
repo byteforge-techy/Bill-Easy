@@ -8,6 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import '../database/db_helper.dart';
+import 'ledger.dart';
 
 class CustomerRepository {
   CustomerRepository._internal();
@@ -61,10 +62,10 @@ class CustomerRepository {
         remaining -= applied;
       }
 
-      await txn.rawUpdate(
-        'UPDATE customers SET total_due = MAX(0, total_due - ?) WHERE id = ?',
-        [amount, customerId],
-      );
+      // Re-derive total_due from the ledger instead of a clamped decrement.
+      // If the payment exceeds what's owed, the balance correctly goes negative
+      // (an advance) rather than being swallowed by MAX(0, …).
+      await recomputeTotalDue(txn, customerId);
     });
   }
 

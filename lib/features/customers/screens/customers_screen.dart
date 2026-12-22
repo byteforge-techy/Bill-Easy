@@ -242,6 +242,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                     fontWeight: FontWeight.w600),
                               ),
                             )
+                          else if (due < 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEAF3DE),
+                                borderRadius:
+                                BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '₹${(-due).toStringAsFixed(0)} ${context.tr('cust_advance_word')}',
+                                style: const TextStyle(
+                                    color: Color(0xFF27500A),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                            )
                           else
                             Container(
                               padding: const EdgeInsets.symmetric(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/security/mpin_service.dart';
 import '../../../core/database/db_helper.dart';
 import '../../../core/l10n/app_localizations.dart';
 import '../../settings/screens/license_screen.dart'; // for kAdminActivationCode
@@ -121,8 +122,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _changeMpin() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('mpin');
+    await MpinService.instance.clear();
     if (!mounted) return;
     context.push('/mpin-setup');
   }

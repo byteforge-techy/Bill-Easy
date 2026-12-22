@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/security/mpin_service.dart';
 
 class MpinScreen extends StatefulWidget {
   final bool isSetup;
@@ -64,9 +64,8 @@ class _MpinScreenState extends State<MpinScreen> {
   }
 
   Future<void> _verifyLogin() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedPin = prefs.getString('mpin') ?? '';
-    if (_pin == savedPin) {
+    final ok = await MpinService.instance.verifyPin(_pin);
+    if (ok) {
       if (!mounted) return;
       context.go('/');
     } else {
@@ -81,8 +80,7 @@ class _MpinScreenState extends State<MpinScreen> {
 
   Future<void> _verifyConfirm() async {
     if (_pin == _confirmPin) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('mpin', _pin);
+      await MpinService.instance.setPin(_pin);
       if (!mounted) return;
       context.go('/');
     } else {
@@ -122,8 +120,7 @@ class _MpinScreenState extends State<MpinScreen> {
     if (confirm != true || !mounted) return;
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('mpin');
+      await MpinService.instance.clear();
       if (!mounted) return;
       // Navigate to MPIN setup — not shop setup
       context.go('/mpin-setup');

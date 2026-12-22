@@ -24,6 +24,7 @@
 
 import 'package:sqflite/sqflite.dart';
 import '../database/db_helper.dart';
+import 'ledger.dart';
 
 class BillItemInput {
   final int productId;
@@ -140,11 +141,6 @@ class BillingRepository {
       }
 
       if (customerId != null && due > 0) {
-        await txn.rawUpdate(
-          'UPDATE customers SET total_due = total_due + ? WHERE id = ?',
-          [due, customerId],
-        );
-
         await txn.insert('payments', {
           'customer_id': customerId,
           'bill_id': billId,
@@ -153,6 +149,10 @@ class BillingRepository {
           'notes': 'Bill $billNumber',
           'created_at': now,
         });
+
+        // total_due is derived from the ledger (never incremented blindly),
+        // so the stored balance and the statement can't drift apart.
+        await recomputeTotalDue(txn, customerId);
       }
     });
 
@@ -184,5 +184,120 @@ class BillingRepository {
     }
 
     return 'INV-${next.toString().padLeft(4, '0')}';
+  }
+
+  /// Edits a bill's payment (amount paid + mode) and keeps the khata ledger in
+  /// sync — atomically (bugs #1 and #3).
+  ///
+  /// The change in amount-paid is posted to the `payments` ledger as a signed
+  /// event tagged with this bill:
+  ///   • paid MORE than before → a 'payment' row for the extra received
+  ///   • paid LESS than before → a 'credit' row (owes more again)
+  /// Then total_due is re-derived from the ledger. Walk-in bills (no customer)
+  /// touch no ledger — there's no account to post to.
+  Future<void> editBillPayment({
+    required int billId,
+    required int? customerId,
+    required double totalAmount,
+    required double oldAmountPaid,
+    required double newAmountPaid,
+    required String paymentMode,
+  }) async {
+    final db = await DbHelper.instance.db;
+    final now = DateTime.now().toIso8601String();
+
+    final newPaid = newAmountPaid < 0
+        ? 0.0
+        : (newAmountPaid > totalAmount ? totalAmount : newAmountPaid);
+    final newDue = totalAmount - newPaid;
+    final status = newPaid >= totalAmount
+        ? 'paid'
+        : newPaid > 0
+            ? 'partial'
+            : 'unpaid';
+
+    await db.transaction((txn) async {
+      final rows = await txn.rawQuery(
+        'SELECT bill_number FROM bills WHERE id = ?',
+        [billId],
+      );
+      final billNo =
+          rows.isNotEmpty ? (rows.first['bill_number']?.toString() ?? '') : '';
+
+      await txn.update(
+        'bills',
+        {
+          'payment_mode': paymentMode,
+          'amount_paid': newPaid,
+          'amount_due': newDue,
+          'status': status,
+        },
+        where: 'id = ?',
+        whereArgs: [billId],
+      );
+
+      if (customerId != null) {
+        final delta = newPaid - oldAmountPaid; // + = more received
+        if (delta > 0) {
+          await txn.insert('payments', {
+            'customer_id': customerId,
+            'bill_id': billId,
+            'amount': delta,
+            'type': 'payment',
+            'notes': 'Payment (edited $billNo)',
+            'created_at': now,
+          });
+        } else if (delta < 0) {
+          await txn.insert('payments', {
+            'customer_id': customerId,
+            'bill_id': billId,
+            'amount': -delta,
+            'type': 'credit',
+            'notes': 'Adjustment (edited $billNo)',
+            'created_at': now,
+          });
+        }
+        await recomputeTotalDue(txn, customerId);
+      }
+    });
+  }
+
+  /// Deletes a bill and reverses everything it touched — atomically
+  /// (bugs #2 and #3): restores stock, removes the bill's own ledger rows
+  /// (its credit row + any edit adjustments tagged to it), deletes the line
+  /// items and the bill, then re-derives total_due.
+  ///
+  /// Customer-level receipts (FIFO "record payment" rows, which carry no
+  /// bill_id) are intentionally KEPT — that money was really received. If
+  /// deleting the bill leaves the customer having paid more than they owe, the
+  /// re-derived balance correctly becomes a negative figure (an advance),
+  /// rather than being silently clamped to zero.
+  Future<void> deleteBill({
+    required int billId,
+    required int? customerId,
+  }) async {
+    final db = await DbHelper.instance.db;
+
+    await db.transaction((txn) async {
+      final items = await txn.rawQuery(
+        'SELECT product_id, quantity FROM bill_items WHERE bill_id = ?',
+        [billId],
+      );
+      for (final it in items) {
+        await txn.rawUpdate(
+          'UPDATE products SET stock = stock + ? WHERE id = ?',
+          [it['quantity'], it['product_id']],
+        );
+      }
+
+      // Reverse only THIS bill's ledger rows (credit + edit adjustments).
+      await txn.delete('payments', where: 'bill_id = ?', whereArgs: [billId]);
+      await txn.delete('bill_items', where: 'bill_id = ?', whereArgs: [billId]);
+      await txn.delete('bills', where: 'id = ?', whereArgs: [billId]);
+
+      if (customerId != null) {
+        await recomputeTotalDue(txn, customerId);
+      }
+    });
   }
 }

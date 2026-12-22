@@ -43,3 +43,16 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Archives / backups accidentally committed before (bug #12)
+*.rar
+*.zip
+*.7z
+
+# Secrets & build-time config — never commit (bug #6)
+*.env
+.env*
+build.sh
+**/key.properties
+**/*.keystore
+**/*.jks

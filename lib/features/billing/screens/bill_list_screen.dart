@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/database/db_helper.dart';
 import '../../../core/l10n/app_localizations.dart';
 import '../../../core/printing/thermal_printer_service.dart';
+import '../../../core/repositories/billing_repository.dart';
 
 class BillListScreen extends StatefulWidget {
   const BillListScreen({super.key});
@@ -658,46 +659,23 @@ class _BillDetailSheetState extends State<_BillDetailSheet> {
 
   double _d(dynamic v) => (v as num?)?.toDouble() ?? 0;
 
-  // ── EDIT / DELETE (unchanged) ───────────────────────────────────────────────
+  // ── EDIT / DELETE (now atomic, via BillingRepository) ───────────────────────
 
   Future<void> _saveEdit() async {
     setState(() => _saving = true);
-    final db = await DbHelper.instance.db;
     final total = (widget.bill['total_amount'] as num).toDouble();
     final paid = double.tryParse(_amountPaidCtrl.text) ?? _amountPaid;
-    final due = total - paid;
 
-    final newStatus = paid >= total
-        ? 'paid'
-        : paid > 0
-        ? 'partial'
-        : 'unpaid';
-
-    await db.update(
-      'bills',
-      {
-        'payment_mode': _paymentMode,
-        'amount_paid': paid,
-        'amount_due': due < 0 ? 0 : due,
-        'status': newStatus,
-      },
-      where: 'id = ?',
-      whereArgs: [widget.bill['id']],
+    // Atomic edit: updates the bill AND posts the change to the khata ledger,
+    // then re-derives the customer's balance (bugs #1, #3, #4).
+    await BillingRepository.instance.editBillPayment(
+      billId: widget.bill['id'] as int,
+      customerId: widget.bill['customer_id'] as int?,
+      totalAmount: total,
+      oldAmountPaid: (widget.bill['amount_paid'] as num?)?.toDouble() ?? 0,
+      newAmountPaid: paid,
+      paymentMode: _paymentMode,
     );
-
-    // Update customer udhaar if changed
-    final customerId = widget.bill['customer_id'];
-    if (customerId != null) {
-      final oldDue = (widget.bill['amount_due'] as num?)?.toDouble() ?? 0;
-      final newDue = due < 0 ? 0.0 : due;
-      final diff = newDue - oldDue;
-      if (diff != 0) {
-        await db.rawUpdate(
-          "UPDATE customers SET total_due = MAX(0, total_due + ?) WHERE id = ?",
-          [diff, customerId],
-        );
-      }
-    }
 
     if (!mounted) return;
     setState(() { _saving = false; _isEditing = false; });
@@ -732,33 +710,12 @@ class _BillDetailSheetState extends State<_BillDetailSheet> {
     );
     if (confirm != true) return;
 
-    final db = await DbHelper.instance.db;
-
-    // Restore stock for each item
-    for (final item in _items) {
-      await db.rawUpdate(
-        "UPDATE products SET stock = stock + ? WHERE id = ?",
-        [item['quantity'], item['product_id']],
-      );
-    }
-
-    // Restore udhaar if any
-    final customerId = widget.bill['customer_id'];
-    final amountDue = (widget.bill['amount_due'] as num?)?.toDouble() ?? 0;
-    if (customerId != null && amountDue > 0) {
-      await db.rawUpdate(
-        "UPDATE customers SET total_due = MAX(0, total_due - ?) WHERE id = ?",
-        [amountDue, customerId],
-      );
-    }
-
-    // Delete bill items first (foreign key)
-    await db.delete('bill_items',
-        where: 'bill_id = ?', whereArgs: [widget.bill['id']]);
-
-    // Delete bill
-    await db.delete('bills',
-        where: 'id = ?', whereArgs: [widget.bill['id']]);
+    // Atomic delete: restores stock, reverses this bill's ledger rows, removes
+    // the bill + items, and re-derives the customer's balance (bugs #2, #3, #4).
+    await BillingRepository.instance.deleteBill(
+      billId: widget.bill['id'] as int,
+      customerId: widget.bill['customer_id'] as int?,
+    );
 
     if (!mounted) return;
     // Capture messenger + text before pop so we don't use a stale context.
